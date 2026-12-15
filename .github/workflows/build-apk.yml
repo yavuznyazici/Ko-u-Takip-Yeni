@@ -35,6 +35,89 @@ jobs:
       - name: Generate Android project
         run: flutter create --platforms=android --org=com.kosutakip --project-name=kosu_takip .
 
+      - name: Install Android SDK 35
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-35"
+
+      - name: Set Android compile SDK to 35
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          kts = Path("android/app/build.gradle.kts")
+          groovy = Path("android/app/build.gradle")
+
+          if kts.exists():
+              path = kts
+              content = path.read_text()
+              content, count = re.subn(
+                  r'compileSdk\s*=\s*flutter\.compileSdkVersion',
+                  'compileSdk = 35',
+                  content
+              )
+          elif groovy.exists():
+              path = groovy
+              content = path.read_text()
+              content, count = re.subn(
+                  r'compileSdkVersion\s+flutter\.compileSdkVersion',
+                  'compileSdkVersion 35',
+                  content
+              )
+              if count == 0:
+                  content, count = re.subn(
+                      r'compileSdk\s+flutter\.compileSdkVersion',
+                      'compileSdk 35',
+                      content
+                  )
+          else:
+              raise SystemExit("Android app Gradle file not found.")
+
+          if count == 0:
+              raise SystemExit("App compileSdk setting could not be updated.")
+
+          path.write_text(content)
+          print("App compileSdk set to 35.")
+
+          # Update flutter_ringtone_player Android module.
+          cache = Path.home() / ".pub-cache" / "hosted" / "pub.dev"
+
+          plugin_files = list(
+              cache.glob("flutter_ringtone_player-*/android/build.gradle")
+          ) + list(
+              cache.glob("flutter_ringtone_player-*/android/build.gradle.kts")
+          )
+
+          if not plugin_files:
+              raise SystemExit("Ringtone player Gradle file not found.")
+
+          for plugin_path in plugin_files:
+              plugin_content = plugin_path.read_text()
+
+              plugin_content, plugin_count = re.subn(
+                  r'(?m)^(\s*compileSdkVersion\s+)\d+',
+                  r'\g<1>35',
+                  plugin_content
+              )
+
+              if plugin_count == 0:
+                  plugin_content, plugin_count = re.subn(
+                      r'(?m)^(\s*compileSdk\s*=\s*)\d+',
+                      r'\g<1>35',
+                      plugin_content
+                  )
+
+              if plugin_count == 0:
+                  raise SystemExit(
+                      f"Could not update compileSdk in {plugin_path}"
+                  )
+
+              plugin_path.write_text(plugin_content)
+              print(f"Updated {plugin_path}")
+
+          PY
+
       - name: Enable Android Core Library Desugaring
         run: |
           python3 - <<'PY'
@@ -61,7 +144,9 @@ jobs:
               if line in source:
                   return source
 
-              pattern = re.compile(r"(?m)^(\s*)" + re.escape(block_name) + r"\s*\{")
+              pattern = re.compile(
+                  r"(?m)^(\s*)" + re.escape(block_name) + r"\s*\{"
+              )
               match = pattern.search(source)
 
               if not match:
@@ -69,16 +154,34 @@ jobs:
 
               indent = match.group(1) + "    "
               position = match.end()
-              return source[:position] + "\n" + indent + line + source[position:]
 
-          if "isCoreLibraryDesugaringEnabled" not in content and "coreLibraryDesugaringEnabled" not in content:
-              content = insert_into_block(content, "compileOptions", enable_line)
+              return (
+                  source[:position]
+                  + "\n"
+                  + indent
+                  + line
+                  + source[position:]
+              )
+
+          if (
+              "isCoreLibraryDesugaringEnabled" not in content
+              and "coreLibraryDesugaringEnabled" not in content
+          ):
+              content = insert_into_block(
+                  content, "compileOptions", enable_line
+              )
 
           if "desugar_jdk_libs" not in content:
               if re.search(r"(?m)^\s*dependencies\s*\{", content):
-                  content = insert_into_block(content, "dependencies", dependency_line)
+                  content = insert_into_block(
+                      content, "dependencies", dependency_line
+                  )
               else:
-                  content += "\ndependencies {\n    " + dependency_line + "\n}\n"
+                  content += (
+                      "\ndependencies {\n    "
+                      + dependency_line
+                      + "\n}\n"
+                  )
 
           path.write_text(content)
           print(f"Desugaring enabled in {path}")
