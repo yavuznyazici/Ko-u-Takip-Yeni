@@ -38,13 +38,24 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK 35
+        shell: bash
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager "platforms;android-35"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager bulunamadi."
+            exit 1
+          fi
+
+          echo "SDK Manager: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" "platforms;android-35"
 
       - name: Set Android compile SDK to 35
         run: |
@@ -52,7 +63,7 @@ jobs:
           from pathlib import Path
           import re
 
-          # Update application Gradle file.
+          # Uygulamanin Gradle dosyasini guncelle.
           kts = Path("android/app/build.gradle.kts")
           groovy = Path("android/app/build.gradle")
 
@@ -94,13 +105,12 @@ jobs:
                   break
 
           if not updated:
-              if "compileSdk = 35" not in content and "compileSdk 35" not in content:
-                  raise SystemExit("App compileSdk setting could not be updated.")
+              raise SystemExit("App compileSdk setting could not be updated.")
 
           app_path.write_text(content)
           print("Application compileSdk set to 35.")
 
-          # Update ringtone plugin Gradle file.
+          # Ringtone paketinin Gradle dosyasini guncelle.
           cache = Path.home() / ".pub-cache" / "hosted" / "pub.dev"
 
           plugin_files = (
@@ -137,13 +147,9 @@ jobs:
                       break
 
               if not plugin_updated:
-                  if not re.search(
-                      r'compileSdk(?:Version)?\s*(?:=)?\s*35',
-                      plugin_content
-                  ):
-                      raise SystemExit(
-                          f"Could not update compileSdk in {plugin_path}"
-                      )
+                  raise SystemExit(
+                      f"Could not update compileSdk in {plugin_path}"
+                  )
 
               plugin_path.write_text(plugin_content)
               print(f"Updated {plugin_path}")
