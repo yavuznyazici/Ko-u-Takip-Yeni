@@ -35,6 +35,56 @@ jobs:
       - name: Generate Android project
         run: flutter create --platforms=android --org=com.kosutakip --project-name=kosu_takip .
 
+      - name: Enable Android Core Library Desugaring
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          kts = Path("android/app/build.gradle.kts")
+          groovy = Path("android/app/build.gradle")
+
+          if kts.exists():
+              path = kts
+              enable_line = "isCoreLibraryDesugaringEnabled = true"
+              dependency_line = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+          elif groovy.exists():
+              path = groovy
+              enable_line = "coreLibraryDesugaringEnabled true"
+              dependency_line = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+          else:
+              raise SystemExit("Android app Gradle file not found.")
+
+          content = path.read_text()
+
+          def insert_into_block(source, block_name, line):
+              if line in source:
+                  return source
+
+              pattern = re.compile(r"(?m)^(\s*)" + re.escape(block_name) + r"\s*\{")
+              match = pattern.search(source)
+
+              if not match:
+                  raise SystemExit(f"{block_name} block not found.")
+
+              indent = match.group(1) + "    "
+              position = match.end()
+              return source[:position] + "\n" + indent + line + source[position:]
+
+          if "isCoreLibraryDesugaringEnabled" not in content and "coreLibraryDesugaringEnabled" not in content:
+              content = insert_into_block(content, "compileOptions", enable_line)
+
+          if "desugar_jdk_libs" not in content:
+              if re.search(r"(?m)^\s*dependencies\s*\{", content):
+                  content = insert_into_block(content, "dependencies", dependency_line)
+              else:
+                  content += "\ndependencies {\n    " + dependency_line + "\n}\n"
+
+          path.write_text(content)
+          print(f"Desugaring enabled in {path}")
+
+          PY
+
       - name: Install dependencies
         run: flutter pub get
 
