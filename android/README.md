@@ -1,0 +1,1 @@
+Android platform klasörü GitHub Actions içinde `flutter create --platforms=android` komutuyla Flutter'ın güncel stable şablonundan üretilir. Bu yaklaşım Gradle Wrapper ve Android Gradle Plugin sürümlerinin kullanılan Flutter SDK ile uyumlu kalmasını sağlar.
