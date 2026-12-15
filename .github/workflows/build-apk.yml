@@ -35,6 +35,12 @@ jobs:
       - name: Generate Android project
         run: flutter create --platforms=android --org=com.kosutakip --project-name=kosu_takip .
 
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install Android SDK 35
         run: |
           yes | sdkmanager --licenses
@@ -46,47 +52,60 @@ jobs:
           from pathlib import Path
           import re
 
+          # Update application Gradle file.
           kts = Path("android/app/build.gradle.kts")
           groovy = Path("android/app/build.gradle")
 
           if kts.exists():
-              path = kts
-              content = path.read_text()
-              content, count = re.subn(
-                  r'compileSdk\s*=\s*flutter\.compileSdkVersion',
-                  'compileSdk = 35',
-                  content
-              )
+              app_path = kts
+              content = kts.read_text()
+
+              patterns = [
+                  (r'compileSdk\s*=\s*flutter\.compileSdkVersion',
+                   'compileSdk = 35'),
+                  (r'compileSdk\s*=\s*\d+',
+                   'compileSdk = 35'),
+              ]
+
           elif groovy.exists():
-              path = groovy
-              content = path.read_text()
-              content, count = re.subn(
-                  r'compileSdkVersion\s+flutter\.compileSdkVersion',
-                  'compileSdkVersion 35',
-                  content
-              )
-              if count == 0:
-                  content, count = re.subn(
-                      r'compileSdk\s+flutter\.compileSdkVersion',
-                      'compileSdk 35',
-                      content
-                  )
+              app_path = groovy
+              content = groovy.read_text()
+
+              patterns = [
+                  (r'compileSdkVersion\s+flutter\.compileSdkVersion',
+                   'compileSdkVersion 35'),
+                  (r'compileSdkVersion\s+\d+',
+                   'compileSdkVersion 35'),
+                  (r'compileSdk\s+flutter\.compileSdkVersion',
+                   'compileSdk 35'),
+                  (r'compileSdk\s+\d+',
+                   'compileSdk 35'),
+              ]
+
           else:
               raise SystemExit("Android app Gradle file not found.")
 
-          if count == 0:
-              raise SystemExit("App compileSdk setting could not be updated.")
+          updated = False
 
-          path.write_text(content)
-          print("App compileSdk set to 35.")
+          for pattern, replacement in patterns:
+              content, count = re.subn(pattern, replacement, content)
+              if count:
+                  updated = True
+                  break
 
-          # Update flutter_ringtone_player Android module.
+          if not updated:
+              if "compileSdk = 35" not in content and "compileSdk 35" not in content:
+                  raise SystemExit("App compileSdk setting could not be updated.")
+
+          app_path.write_text(content)
+          print("Application compileSdk set to 35.")
+
+          # Update ringtone plugin Gradle file.
           cache = Path.home() / ".pub-cache" / "hosted" / "pub.dev"
 
-          plugin_files = list(
-              cache.glob("flutter_ringtone_player-*/android/build.gradle")
-          ) + list(
-              cache.glob("flutter_ringtone_player-*/android/build.gradle.kts")
+          plugin_files = (
+              list(cache.glob("flutter_ringtone_player-*/android/build.gradle"))
+              + list(cache.glob("flutter_ringtone_player-*/android/build.gradle.kts"))
           )
 
           if not plugin_files:
@@ -95,23 +114,36 @@ jobs:
           for plugin_path in plugin_files:
               plugin_content = plugin_path.read_text()
 
-              plugin_content, plugin_count = re.subn(
-                  r'(?m)^(\s*compileSdkVersion\s+)\d+',
-                  r'\g<1>35',
-                  plugin_content
-              )
+              patterns = [
+                  (r'(?m)^(\s*compileSdkVersion\s+)\d+',
+                   r'\g<1>35'),
+                  (r'(?m)^(\s*compileSdk\s*=\s*)\d+',
+                   r'\g<1>35'),
+                  (r'(?m)^(\s*compileSdk\s+)\d+',
+                   r'\g<1>35'),
+              ]
 
-              if plugin_count == 0:
-                  plugin_content, plugin_count = re.subn(
-                      r'(?m)^(\s*compileSdk\s*=\s*)\d+',
-                      r'\g<1>35',
+              plugin_updated = False
+
+              for pattern, replacement in patterns:
+                  plugin_content, count = re.subn(
+                      pattern,
+                      replacement,
                       plugin_content
                   )
 
-              if plugin_count == 0:
-                  raise SystemExit(
-                      f"Could not update compileSdk in {plugin_path}"
-                  )
+                  if count:
+                      plugin_updated = True
+                      break
+
+              if not plugin_updated:
+                  if not re.search(
+                      r'compileSdk(?:Version)?\s*(?:=)?\s*35',
+                      plugin_content
+                  ):
+                      raise SystemExit(
+                          f"Could not update compileSdk in {plugin_path}"
+                      )
 
               plugin_path.write_text(plugin_content)
               print(f"Updated {plugin_path}")
@@ -131,10 +163,12 @@ jobs:
               path = kts
               enable_line = "isCoreLibraryDesugaringEnabled = true"
               dependency_line = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+
           elif groovy.exists():
               path = groovy
               enable_line = "coreLibraryDesugaringEnabled true"
               dependency_line = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+
           else:
               raise SystemExit("Android app Gradle file not found.")
 
@@ -147,6 +181,7 @@ jobs:
               pattern = re.compile(
                   r"(?m)^(\s*)" + re.escape(block_name) + r"\s*\{"
               )
+
               match = pattern.search(source)
 
               if not match:
@@ -168,13 +203,17 @@ jobs:
               and "coreLibraryDesugaringEnabled" not in content
           ):
               content = insert_into_block(
-                  content, "compileOptions", enable_line
+                  content,
+                  "compileOptions",
+                  enable_line
               )
 
           if "desugar_jdk_libs" not in content:
               if re.search(r"(?m)^\s*dependencies\s*\{", content):
                   content = insert_into_block(
-                      content, "dependencies", dependency_line
+                      content,
+                      "dependencies",
+                      dependency_line
                   )
               else:
                   content += (
@@ -187,9 +226,6 @@ jobs:
           print(f"Desugaring enabled in {path}")
 
           PY
-
-      - name: Install dependencies
-        run: flutter pub get
 
       - name: Analyze project
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
